@@ -21,6 +21,9 @@ public class SwiftSignalrFlutterPlugin: NSObject, FlutterPlugin, FLTSignalRHostA
   }
 
   public func connect(_ connectionOptions: FLTConnectionOptions, completion: @escaping (String?, FlutterError?) -> Void) {
+    // One connection at a time: a previous one left running would keep its
+    // WebView and its JS connection alive.
+    connection?.stop()
     connection = SignalR(connectionOptions.baseUrl ?? "")
 
     if let queryString = connectionOptions.queryString, !queryString.isEmpty {
@@ -73,21 +76,21 @@ public class SwiftSignalrFlutterPlugin: NSObject, FlutterPlugin, FLTSignalRHostA
 
     connection.connected = { [weak self] in
       let statusChangeResult : FLTStatusChangeResult = FLTStatusChangeResult.init()
-      statusChangeResult.connectionId = self?.connection.connectionID
+      statusChangeResult.connectionId = self?.connection?.connectionID
       statusChangeResult.status = FLTConnectionStatus.connected
       SwiftSignalrFlutterPlugin.signalrApi?.onStatusChange(statusChangeResult, completion: { error in })
     }
 
     connection.reconnected = { [weak self] in
       let statusChangeResult : FLTStatusChangeResult = FLTStatusChangeResult.init()
-      statusChangeResult.connectionId = self?.connection.connectionID
+      statusChangeResult.connectionId = self?.connection?.connectionID
       statusChangeResult.status = FLTConnectionStatus.connected
       SwiftSignalrFlutterPlugin.signalrApi?.onStatusChange(statusChangeResult, completion: { error in })
     }
 
     connection.disconnected = { [weak self] in
       let statusChangeResult : FLTStatusChangeResult = FLTStatusChangeResult.init()
-      statusChangeResult.connectionId = self?.connection.connectionID
+      statusChangeResult.connectionId = self?.connection?.connectionID
       statusChangeResult.status = FLTConnectionStatus.disconnected
       SwiftSignalrFlutterPlugin.signalrApi?.onStatusChange(statusChangeResult, completion: { error in })
     }
@@ -95,7 +98,7 @@ public class SwiftSignalrFlutterPlugin: NSObject, FlutterPlugin, FLTSignalRHostA
     connection.connectionSlow = { [weak self] in
       print("Connection slow...")
       let statusChangeResult : FLTStatusChangeResult = FLTStatusChangeResult.init()
-      statusChangeResult.connectionId = self?.connection.connectionID
+      statusChangeResult.connectionId = self?.connection?.connectionID
       statusChangeResult.status = FLTConnectionStatus.connectionSlow
       SwiftSignalrFlutterPlugin.signalrApi?.onStatusChange(statusChangeResult, completion: { error in })
     }
@@ -125,6 +128,11 @@ public class SwiftSignalrFlutterPlugin: NSObject, FlutterPlugin, FLTSignalRHostA
   public func stop(completion: @escaping (FlutterError?) -> Void) {
     if let connection = self.connection {
       connection.stop()
+      // A stopped connection is not reused (after stop(), reconnect() needs a
+      // connect() first): dropping it lets it be freed. Its late events can
+      // still arrive, so the callbacks above read the connection as optional.
+      self.connection = nil
+      self.hub = nil
     } else {
       completion(FlutterError(code: "platform-error", message: "SignalR Connection not found or null", details: "Start SignalR connection first"))
     }

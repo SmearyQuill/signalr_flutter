@@ -91,6 +91,7 @@ open class SignalR: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
   var internalID: String!
   var ready = false
+  var stopped = false
 
   public var signalRVersion: SignalRVersion = .v2_4_3
   public var useWKWebView = true
@@ -283,13 +284,50 @@ open class SignalR: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   }
 
   open func stop() {
-    runJavaScript("swiftR.connection.stop()")
+    guard !stopped else { return }
+    stopped = true
+
+    // Before "ready" there is no JS connection to stop: a stop() sent to the
+    // page now would be lost, and "ready" would then start a connection that
+    // nobody wants. Tearing the page down keeps "ready" from ever arriving.
+    guard ready else {
+      dispose()
+      return
+    }
+
+    runJavaScript("swiftR.connection.stop()") { _ in
+      // The JS stop() has closed the transport and fired the /abort request
+      // and the 'disconnected' event. A short grace lets them leave the page
+      // before the WebView goes away.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        self.dispose()
+      }
+    }
+  }
+
+  // Frees a stopped connection and its WebView. Otherwise they stay alive for
+  // the life of the app: SwiftR.connections holds this object, the key window
+  // holds the WebView, the WebView's content controller retains this object as
+  // its message handler, and the hubs point back at it.
+  func dispose() {
+    SwiftR.connections.removeAll { $0 === self }
+    jsQueue.removeAll()
+    hubs.removeAll()
+
+    if let view = wkWebView {
+      view.configuration.userContentController.removeScriptMessageHandler(forName: "interOp")
+      view.navigationDelegate = nil
+      view.stopLoading()
+      view.removeFromSuperview()
+      wkWebView = nil
+    }
   }
 
   func processMessage(_ json: [String: Any]) {
     if let message = json["message"] as? String {
       switch message {
       case "ready":
+        guard !stopped else { return }
         let isHub = connectionType == .hub ? "true" : "false"
         if transport != Transport.auto {
           runJavaScript("swiftR.transport = '\(transport.stringValue)'")
@@ -402,8 +440,9 @@ open class SignalR: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   // MARK: - WKScriptMessageHandler
 
   open func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard let webView = wkWebView else { return }
     if let id = message.body as? String {
-      wkWebView.evaluateJavaScript("readMessage('\(id)')", completionHandler: { [weak self] (msg, err) in
+      webView.evaluateJavaScript("readMessage('\(id)')", completionHandler: { [weak self] (msg, err) in
         if let m = msg as? [String: Any] {
           self?.processMessage(m)
         } else if let e = err {
