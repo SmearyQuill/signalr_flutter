@@ -133,6 +133,7 @@ public class SwiftSignalrFlutterPlugin: NSObject, FlutterPlugin, FLTSignalRHostA
       // still arrive, so the callbacks above read the connection as optional.
       self.connection = nil
       self.hub = nil
+      completion(nil)
     } else {
       completion(FlutterError(code: "platform-error", message: "SignalR Connection not found or null", details: "Start SignalR connection first"))
     }

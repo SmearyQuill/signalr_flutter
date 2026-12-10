@@ -152,6 +152,7 @@ class SignalrFlutterPlugin : FlutterPlugin, SignalrApi.SignalRHostApi {
     override fun stop(result: SignalrApi.Result<Void>?) {
         try {
             connection.stop()
+            result?.success(null)
         } catch (ex: Exception) {
             result?.error(ex)
         }
