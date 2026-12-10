@@ -35,6 +35,14 @@ class SignalrFlutterPlugin : FlutterPlugin, SignalrApi.SignalRHostApi {
         result: SignalrApi.Result<String>?
     ) {
         try {
+            // One connection at a time: a previous one left running would keep
+            // its transport open. Its stop is asynchronous, and its late
+            // 'closed' (or abort error) goes through callbacks that read the
+            // `connection` field, so it is reported as the new connection's.
+            if (this::connection.isInitialized) {
+                connection.stop()
+            }
+
             connection =
                 if (connectionOptions.queryString?.isNotEmpty() == true) {
                     HubConnection(
